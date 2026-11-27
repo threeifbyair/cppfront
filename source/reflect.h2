@@ -1934,7 +1934,19 @@ struct: (inout t: meta::type_declaration) =
                 ctor_inits  += "(mo.name())$ = (mo.name())$_; ";
             }
             else {
-                ctor_inits += "(mo.type())$ = ((mo.initializer())$); ";
+                //  mo.initializer() already includes its own enclosing
+                //  parens when the original initializer was parenthesized
+                //  (e.g. "this: base = (1);" reflects as "(1)"), so don't
+                //  add another layer - but a base with no initializer at
+                //  all reflects as "", which still needs the "()" to form
+                //  a valid default-initializing assignment statement
+                init := mo.initializer();
+                if init.empty() {
+                    ctor_inits += "(mo.type())$ = (); ";
+                }
+                else {
+                    ctor_inits += "(mo.type())$ = (init)$; ";
+                }
             }
             found_member_without_initializer |= !mo.has_initializer();
         }

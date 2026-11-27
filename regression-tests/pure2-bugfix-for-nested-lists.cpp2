@@ -7,7 +7,7 @@ point: @value type = {
     }
 }
 
-check: (p: point) p;
+check: (copy p: point) -> point = p;
 
 main: () = {
     assert(check((17, 29)).x == 17);
@@ -24,10 +24,24 @@ main: () = {
 
     // Still parentheses (for now?)
     assert((:std::vector = (17, 29)).size() == 2);
+
+    issue_1283();
+}
+
+MyFunctor: @value type = {
+  public val: std::string = "";
+  operator=: (implicit out this, v: std::string) = {
+    val = v;
+  }
+  operator(): (this) -> std::string = {
+    return val;
+  }
 }
 
 issue_1283: () = {
   arr: std::array<std::string, 10> = ();
   f: MyFunctor = ("Some initial value");
-  std::ranges::generate(arr, :() (f&$*)());
+  std::ranges::generate(arr, :() = (f&$*)());
+  assert(arr[0] == "Some initial value");
+  assert(arr[9] == "Some initial value");
 }
