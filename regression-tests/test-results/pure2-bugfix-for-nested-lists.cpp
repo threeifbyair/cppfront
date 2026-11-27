@@ -1,5 +1,5 @@
 
-#define CPP2_IMPORT_STD          Yes
+#define CPP2_INCLUDE_STD         Yes
 
 //=== Cpp2 type declarations ====================================================
 
@@ -10,6 +10,10 @@
 class point;
 #line 2 "pure2-bugfix-for-nested-lists.cpp2"
     
+
+#line 31 "pure2-bugfix-for-nested-lists.cpp2"
+class MyFunctor;
+  
 
 //=== Cpp2 type definitions and function declarations ===========================
 
@@ -30,11 +34,30 @@ public: explicit point();
 #line 8 "pure2-bugfix-for-nested-lists.cpp2"
 };
 
-[[nodiscard]] auto check(cpp2::impl::in<point> p) -> auto;
+[[nodiscard]] auto check(point p) -> point;
 
 auto main() -> int;
 
-#line 29 "pure2-bugfix-for-nested-lists.cpp2"
+#line 31 "pure2-bugfix-for-nested-lists.cpp2"
+class MyFunctor {
+  public: std::string val {""}; 
+  public: MyFunctor(cpp2::impl::in<std::string> v);
+#line 33 "pure2-bugfix-for-nested-lists.cpp2"
+  public: auto operator=(cpp2::impl::in<std::string> v) -> MyFunctor& ;
+
+#line 36 "pure2-bugfix-for-nested-lists.cpp2"
+  public: [[nodiscard]] auto operator()() const& -> std::string;
+  public: [[nodiscard]] auto operator<=>(MyFunctor const& that) const& -> std::strong_ordering = default;
+public: MyFunctor(MyFunctor const& that);
+
+public: auto operator=(MyFunctor const& that) -> MyFunctor& ;
+public: MyFunctor(MyFunctor&& that) noexcept;
+public: auto operator=(MyFunctor&& that) noexcept -> MyFunctor& ;
+public: explicit MyFunctor();
+
+#line 39 "pure2-bugfix-for-nested-lists.cpp2"
+};
+
 auto issue_1283() -> void;
 
 //=== Cpp2 function definitions =================================================
@@ -67,7 +90,7 @@ auto point::operator=(point&& that) noexcept -> point& {
                                 return *this;}
 point::point(){}
 #line 10 "pure2-bugfix-for-nested-lists.cpp2"
-[[nodiscard]] auto check(cpp2::impl::in<point> p) -> auto { return p;  }
+[[nodiscard]] auto check(point p) -> point { return cpp2::move(p);  }
 
 #line 12 "pure2-bugfix-for-nested-lists.cpp2"
 auto main() -> int{
@@ -85,12 +108,47 @@ auto main() -> int{
 
     // Still parentheses (for now?)
     if (cpp2::cpp2_default.is_active() && !(CPP2_UFCS(size)((std::vector{17, 29})) == 2) ) { cpp2::cpp2_default.report_violation(""); }
+
+    issue_1283();
 }
 
-#line 29 "pure2-bugfix-for-nested-lists.cpp2"
+#line 33 "pure2-bugfix-for-nested-lists.cpp2"
+  MyFunctor::MyFunctor(cpp2::impl::in<std::string> v)
+    : val{ v }{
+
+#line 35 "pure2-bugfix-for-nested-lists.cpp2"
+  }
+#line 33 "pure2-bugfix-for-nested-lists.cpp2"
+  auto MyFunctor::operator=(cpp2::impl::in<std::string> v) -> MyFunctor& {
+    val = v;
+    return *this;
+
+#line 35 "pure2-bugfix-for-nested-lists.cpp2"
+  }
+#line 36 "pure2-bugfix-for-nested-lists.cpp2"
+  [[nodiscard]] auto MyFunctor::operator()() const& -> std::string{
+    return val; 
+  }
+
+
+  MyFunctor::MyFunctor(MyFunctor const& that)
+                                : val{ that.val }{}
+
+auto MyFunctor::operator=(MyFunctor const& that) -> MyFunctor& {
+                                val = that.val;
+                                return *this;}
+MyFunctor::MyFunctor(MyFunctor&& that) noexcept
+                                : val{ std::move(that).val }{}
+auto MyFunctor::operator=(MyFunctor&& that) noexcept -> MyFunctor& {
+                                val = std::move(that).val;
+                                return *this;}
+MyFunctor::MyFunctor(){}
+#line 41 "pure2-bugfix-for-nested-lists.cpp2"
 auto issue_1283() -> void{
   std::array<std::string,10> arr {}; 
   MyFunctor f {"Some initial value"}; 
-  std::ranges::generate(cpp2::move(arr), [_0 = (&f)]() mutable -> auto { return (*cpp2::impl::assert_not_null(_0))();  });
+  std::ranges::generate(arr, [_0 = (&f)]() mutable -> decltype(auto) { return (*cpp2::impl::assert_not_null(_0))();  });
+  if (cpp2::cpp2_default.is_active() && !(CPP2_ASSERT_IN_BOUNDS_LITERAL(arr, 0) == "Some initial value") ) { cpp2::cpp2_default.report_violation(""); }
+  if (cpp2::cpp2_default.is_active() && !(CPP2_ASSERT_IN_BOUNDS_LITERAL(cpp2::move(arr), 9) == "Some initial value") ) { cpp2::cpp2_default.report_violation(""); }
 }
 
