@@ -1167,6 +1167,11 @@ class cppfront
 
     std::vector<bool>                             in_non_rvalue_context   = { false };
     std::vector<bool>                             in_single_unqualified_id_return  = { false };
+    //  An inspect-*expression*'s alternative statement is re-embedded, verbatim,
+    //  inside a `requires{...}` (and a `decltype(( ... ))`) so its result type
+    //  can be checked - so any UFCS lambda it contains is non-local even though
+    //  the statement itself is lexically local. See the _NONLOCAL case below.
+    std::vector<bool>                             in_inspect_expression_alternative = { false };
     std::vector<bool>                             need_expression_list_parens = { true };
     auto push_need_expression_list_parens( bool b ) -> void { need_expression_list_parens.push_back(b);            }
     auto pop_need_expression_list_parens()          -> void { assert(std::ssize(need_expression_list_parens) > 1);
@@ -2288,9 +2293,15 @@ public:
             if (*alt->is_as_keyword == "is")
             {
                 //  Stringize the expression-statement now...
+                //  Note: if this is an inspect-*expression*, this statement is
+                //  about to be re-embedded inside a `requires{...}` below (and
+                //  inside a `decltype((...))`) to check its result type, so
+                //  any UFCS lambda it contains must use the _NONLOCAL form.
                 auto statement = std::string{};
                 printer.emit_to_string(&statement);
+                in_inspect_expression_alternative.push_back(is_expression);
                 emit(*alt->statement);
+                in_inspect_expression_alternative.pop_back();
                 printer.emit_to_string();
                 //  ... and jettison the final ; for an expression-statement
                 while (
@@ -3570,6 +3581,7 @@ public:
                             || current_declarations.back()->parent_is_type()
                             )
                         )
+                    || in_inspect_expression_alternative.back()
                     )
                 {
                     ufcs_string += "_NONLOCAL";
