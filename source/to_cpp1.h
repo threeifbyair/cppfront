@@ -94,6 +94,14 @@ static cmdline_processor::register_flag cmd_line_paths(
     [] { flag_line_paths = true; }
 );
 
+static auto flag_import_cpp2_util = false;
+static cmdline_processor::register_flag cmd_import_cpp2_util(
+    9,
+    "import-cpp2-util",
+    "Imports all cpp2:: via 'import cpp2.util;' - '#include's the preprocessor parts",
+    []{ flag_import_cpp2_util = true; }
+);
+
 static auto flag_import_std = false;
 static cmdline_processor::register_flag cmd_import_std(
     0,
@@ -1154,11 +1162,21 @@ class cppfront
     struct iter_info {
         iteration_statement_node const* stmt;
         bool used = false;
+        //  Non-empty for a 'for' loop with a next-expression: an unlabeled
+        //  'break' directly in this loop's body must be rewritten to set
+        //  this flag and 'continue' instead - see emit(iteration_statement_node
+        //  const&) and emit(jump_statement_node const&).
+        std::string break_flag_name = {};
     };
     std::vector<iter_info> iteration_statements;
 
     std::vector<bool>                             in_non_rvalue_context   = { false };
     std::vector<bool>                             in_single_unqualified_id_return  = { false };
+    //  An inspect-*expression*'s alternative statement is re-embedded, verbatim,
+    //  inside a `requires{...}` (and a `decltype(( ... ))`) so its result type
+    //  can be checked - so any UFCS lambda it contains is non-local even though
+    //  the statement itself is lexically local. See the _NONLOCAL case below.
+    std::vector<bool>                             in_inspect_expression_alternative = { false };
     std::vector<bool>                             need_expression_list_parens = { true };
     auto push_need_expression_list_parens( bool b ) -> void { need_expression_list_parens.push_back(b);            }
     auto pop_need_expression_list_parens()          -> void { assert(std::ssize(need_expression_list_parens) > 1);
@@ -1299,6 +1317,107 @@ public:
         //  Generate a reasonable macroized name
         auto cpp1_FILENAME = to_upper_and_underbar(cpp1_filename);
 
+
+        lineno_t curr_lineno = 0;
+        auto hpp_includes = std::string{};
+
+        auto print_cpp2util_prolog = [&]() {
+            if (flag_include_std) {
+                printer.print_extra( "#define CPP2_INCLUDE_STD         Yes\n" );
+            }
+            else if (flag_import_std) {
+                printer.print_extra( "#define CPP2_IMPORT_STD          Yes\n" );
+            }
+
+            if (flag_no_exceptions) {
+                printer.print_extra( "#define CPP2_NO_EXCEPTIONS       Yes\n" );
+            }
+
+            if (flag_no_rtti) {
+                printer.print_extra( "#define CPP2_NO_RTTI             Yes\n" );
+            }
+        };
+
+        auto print_cpp2util = [&]() {
+            if (
+                !source.is_module_cpp2_util()
+                && (
+                    !tokens.get_map().empty()
+                    || flag_import_std
+                    || flag_include_std
+                    )
+                )
+            {
+                if (flag_import_cpp2_util) {
+                    printer.print_extra( "\n#include \"cpp2util_pre.h\"\n\n" );
+                } else {
+                    printer.print_extra( "\n#include \"cpp2util.h\"\n\n" );
+                }
+            }
+        };
+
+        auto emit_cpp1_line = [&](auto const& line) {
+            if (
+                source.has_cpp2()
+                && line.cat != source_line::category::preprocessor
+                && line.cat != source_line::category::preprocessor_was_emitted
+                )
+            {
+                ++ret.cpp2_lines;
+            }
+            else
+            {
+                ++ret.cpp1_lines;
+            }
+
+            //  In Cpp2-only mode, there should be no nonblank Cpp1-content lines
+            if (
+                flag_cpp2_only
+                && !line.text.empty()
+                && line.cat != source_line::category::comment
+                && line.cat != source_line::category::module_directive
+                && line.cat != source_line::category::module_declaration
+                && line.cat != source_line::category::import
+                && std::any_of(line.text.begin(), line.text.end(), [](auto c) { return !std::isspace(c); })
+                )
+            {
+                if (line.cat == source_line::category::preprocessor) {
+                    if (!line.text.ends_with(".h2\"")) {
+                        errors.emplace_back(
+                            source_position(curr_lineno, 1),
+                            "pure-cpp2 switch disables the preprocessor, including #include (except of .h2 files) - use import instead (note: 'import std;' is implicit in -pure-cpp2)"
+                        );
+                        return false;
+                    }
+                }
+                else {
+                    errors.emplace_back(
+                        source_position(curr_lineno, 1),
+                        "pure-cpp2 switch disables Cpp1 syntax"
+                    );
+                    return false;
+                }
+            }
+
+            if (
+                line.cat == source_line::category::preprocessor
+                && line.text.ends_with(".h2\"")
+                )
+            {
+                //  Strip off the 2"
+                auto h_include = line.text.substr(0, line.text.size()-2);
+                printer.print_cpp1( h_include + "\"", curr_lineno );
+                hpp_includes += h_include + "pp\"\n";
+            }
+            else if (line.cat != source_line::category::preprocessor_was_emitted) 
+            {
+                printer.print_cpp1( line.text, curr_lineno );
+            }
+            return true;
+        };
+
+        auto printed_module_directive = false;
+
         //  Emit any prefix of Cpp1-only header #include directives
         //  to ensure they stay in front of all Cpp2 code
         if (source.has_cpp2())
@@ -1328,7 +1447,6 @@ public:
             }
         }
 
-
         //---------------------------------------------------------------------
         //  Do lowered file prolog
         //
@@ -1355,19 +1473,16 @@ public:
                 printer.print_extra( "#define " + cpp1_FILENAME+"_CPP2" + "\n\n" );
             }
 
-            if (flag_include_std) {
-                printer.print_extra( "#define CPP2_INCLUDE_STD         Yes\n" );
-            }
-            else if (flag_import_std) {
-                printer.print_extra( "#define CPP2_IMPORT_STD          Yes\n" );
-            }
-
-            if (flag_no_exceptions) {
-                printer.print_extra( "#define CPP2_NO_EXCEPTIONS       Yes\n" );
-            }
-
-            if (flag_no_rtti) {
-                printer.print_extra( "#define CPP2_NO_RTTI             Yes\n" );
+            if (source.is_module()) {
+                if (!source.has_module_directive())
+                {
+                    printer.print_extra( "module;\n" );
+                    printed_module_directive = true;
+                    print_cpp2util_prolog();
+                    print_cpp2util();
+                }
+            } else {
+                print_cpp2util_prolog();
             }
 
             for (auto const& h: includes) {
@@ -1375,9 +1490,42 @@ public:
             }
         }
 
-        auto map_iter = tokens.get_map().cbegin();
-        auto hpp_includes = std::string{};
+        // Module lines.
+        for (auto const& line : source.get_module_lines())
+        {
+            //  Skip dummy line we added to make 0-vs-1-based offsets readable
+            if (curr_lineno != 0)
+            {
+                assert(line.cat != source_line::category::cpp2);
 
+                if (!emit_cpp1_line(line)) {
+                    return {};
+                }
+
+                if (
+                    !printed_module_directive
+                    && line.cat == source_line::category::module_directive
+                    )
+                {
+                    printed_module_directive = true;
+                    if (source.has_cpp2()) {
+                        print_cpp2util_prolog();
+                        print_cpp2util();
+                    }
+                }
+            }
+            ++curr_lineno;
+        }
+        if (
+            flag_import_cpp2_util
+            && source.has_cpp2()
+            && !source.is_module_cpp2_util()
+            )
+        {
+            printer.print_extra( "\nimport cpp2.util;\n\n" );
+        }
+
+        auto map_iter = tokens.get_map().cbegin();
 
         //---------------------------------------------------------------------
         //  Do phase0_type_decls
@@ -1391,13 +1539,8 @@ public:
             printer.print_extra( "\n//=== Cpp2 type declarations ====================================================\n\n" );
         }
 
-        if (
-            !tokens.get_map().empty()
-            || flag_import_std
-            || flag_include_std
-            )
-        {
-            printer.print_extra( "\n#include \"cpp2util.h\"\n\n" );
+        if (!source.is_module()) {
+            print_cpp2util();
         }
 
         if (
@@ -1436,69 +1579,24 @@ public:
             printer.reset_line_to(1, true);
         }
 
-        assert (printer.get_phase() == positional_printer::phase1_type_defs_func_decls);
-        for (
-            lineno_t curr_lineno = 0;
-            auto const& line : source.get_lines()
+        if (
+            !source.has_cpp2()
+            && source.is_module()
             )
+        {
+            curr_lineno -= unchecked_narrow<int>(std::ssize(source.get_module_lines()) - 1);
+        }
+
+        assert (printer.get_phase() == positional_printer::phase1_type_defs_func_decls);
+        for (auto const& line : source.get_non_module_lines())
         {
             //  Skip dummy line we added to make 0-vs-1-based offsets readable
             if (curr_lineno != 0)
             {
                 //  If it's a Cpp1 line, emit it
-                if (line.cat != source_line::category::cpp2)
-                {
-                    if (
-                        source.has_cpp2()
-                        && line.cat != source_line::category::preprocessor
-                        && line.cat != source_line::category::preprocessor_was_emitted
-                        )
-                    {
-                        ++ret.cpp2_lines;
-                    }
-                    else
-                    {
-                        ++ret.cpp1_lines;
-                    }
-
-                    //  In Cpp2-only mode, there should be no nonblank Cpp1-content lines
-                    if (
-                        flag_cpp2_only
-                        && line.cat != source_line::category::comment
-                        && line.cat != source_line::category::import
-                        && std::any_of(line.text.begin(), line.text.end(), [](auto c) { return !std::isspace(c); })
-                        )
-                    {
-                        if (line.cat == source_line::category::preprocessor) {
-                            if (!line.text.ends_with(".h2\"")) {
-                                errors.emplace_back(
-                                    source_position(curr_lineno, 1),
-                                    "pure-cpp2 switch disables the preprocessor, including #include (except of .h2 files) - use import instead (note: 'import std;' is implicit in -pure-cpp2)"
-                                );
-                                return {};
-                            }
-                        }
-                        else {
-                            errors.emplace_back(
-                                source_position(curr_lineno, 1),
-                                "pure-cpp2 switch disables Cpp1 syntax"
-                            );
-                            return {};
-                        }
-                    }
-
-                    if (
-                        line.cat == source_line::category::preprocessor
-                        && line.text.ends_with(".h2\"")
-                        )
-                    {
-                        //  Strip off the 2"
-                        auto h_include = line.text.substr(0, line.text.size()-2);
-                        printer.print_cpp1( h_include + "\"", curr_lineno );
-                        hpp_includes += h_include + "pp\"\n";
-                    }
-                    else if (line.cat != source_line::category::preprocessor_was_emitted) {
-                        printer.print_cpp1( line.text, curr_lineno );
+                if (line.cat != source_line::category::cpp2) {
+                    if (!emit_cpp1_line(line)) {
+                        return {};
                     }
                 }
 
@@ -2200,9 +2298,15 @@ public:
             if (*alt->is_as_keyword == "is")
             {
                 //  Stringize the expression-statement now...
+                //  Note: if this is an inspect-*expression*, this statement is
+                //  about to be re-embedded inside a `requires{...}` below (and
+                //  inside a `decltype((...))`) to check its result type, so
+                //  any UFCS lambda it contains must use the _NONLOCAL form.
                 auto statement = std::string{};
                 printer.emit_to_string(&statement);
+                in_inspect_expression_alternative.push_back(is_expression);
                 emit(*alt->statement);
+                in_inspect_expression_alternative.pop_back();
                 printer.emit_to_string();
                 //  ... and jettison the final ; for an expression-statement
                 while (
@@ -2435,11 +2539,28 @@ public:
                 printer.print_extra("{");
             }
 
-            //  If there's a next-expression, smuggle it in via a nested do/while(false) loop
-            //  (nested "continue" will work, but "break" won't until we do extra work to implement
-            //  that using a flag and implementing "break" as "_for_break = true; continue;")
+            //  If there's a next-expression, smuggle it in via a nested do/while(false) loop.
+            //  A nested "continue" works as-is (it falls through to the next-expression
+            //  and the outer range-for continues). But a nested "break" would only exit
+            //  the do/while(false), not the outer loop - so track whether an unlabeled
+            //  "break" fired using a flag, turn such a "break" into "flag = true; continue;"
+            //  (see emit(jump_statement_node const&)), and really "break" the outer loop
+            //  afterward if the flag was set.
             if (n.next_expression) {
-                printer.print_cpp2(" { do ", n.position());
+                //  Minimize diff noise by using an ordinal for the generated name,
+                //  not line/col info
+                auto next_unique_id = [&]() -> std::string
+                {
+                    if (current_functions.empty()) {
+                        return labelized_position( n.identifier );
+                    }
+                    return std::to_string( ++current_functions.back().ordinal );
+                };
+                iteration_statements.back().break_flag_name = "_for_break_" + next_unique_id();
+                printer.print_cpp2(
+                    " { bool " + iteration_statements.back().break_flag_name + " = false; do ",
+                    n.position()
+                );
             }
 
             assert(n.body);
@@ -2448,7 +2569,10 @@ public:
             if (n.next_expression) {
                 printer.print_cpp2(" while (false); ", n.position());
                 emit(*n.next_expression);
-                printer.print_cpp2("; }", n.position());
+                printer.print_cpp2(
+                    "; if (" + iteration_statements.back().break_flag_name + ") { break; } }",
+                    n.position()
+                );
             }
 
             printer.print_cpp2("", n.position());
@@ -2710,6 +2834,22 @@ public:
                 n.position()
             );
         }
+        //  An unlabeled 'break' directly inside a for-next loop's smuggled
+        //  do/while(false) must not become a literal 'break' - that would only
+        //  exit the do/while(false), not the outer loop (see
+        //  emit(iteration_statement_node const&)). Set the loop's flag and
+        //  'continue' instead; the outer loop really breaks afterward.
+        else if (
+            *n.keyword == "break"
+            && !iteration_statements.empty()
+            && !iteration_statements.back().break_flag_name.empty()
+            )
+        {
+            printer.print_cpp2(
+                iteration_statements.back().break_flag_name + " = true; continue;",
+                n.position()
+            );
+        }
         else {
             emit(*n.keyword);
             printer.print_cpp2(";", n.position());
@@ -2722,6 +2862,10 @@ public:
     auto emit(using_statement_node const& n)
         -> void
     {   STACKINSTR
+        if (n.export_) {
+            printer.print_cpp2("export ", n.position());
+        }
+
         assert(n.keyword);
         emit(*n.keyword);
 
@@ -2733,8 +2877,11 @@ public:
 
         auto id = print_to_string(*n.id);
         if (n.for_namespace()) {
-            assert(id.ends_with("::_"));
-            id.resize( id.size() - 3 );     // maybe someday: id.remove_suffix(3)
+            // id really should end in ::_ because for_namespace() is true.
+            // But if print_to_string() fell over, we still need to survive.
+            if (id.ends_with("::_")) {
+                id.resize( id.size() - 3 );     // maybe someday: id.remove_suffix(3)
+            }
         }
 
         printer.print_cpp2(" " + id + ";", n.position());
@@ -3221,8 +3368,15 @@ public:
         assert (!current_args.empty());
         if (current_args.back().pass == passing_style::forward)
         {
-            assert (n.expr->get_token());
-            assert (!current_args.back().ptoken);
+            if (!(n.expr->get_token() 
+                || !current_args.back().ptoken))
+            {
+                errors.emplace_back(
+                    n.position(),
+                    "illegal forwarding expression"
+                );
+                return;
+            }
             current_args.back().ptoken = n.expr->get_token();
             auto decl = sema.get_declaration_of(*current_args.back().ptoken);
             if (!(decl && decl->parameter && decl->parameter->pass == passing_style::forward))
@@ -3468,6 +3622,7 @@ public:
                             || current_declarations.back()->parent_is_type()
                             )
                         )
+                    || in_inspect_expression_alternative.back()
                     )
                 {
                     ufcs_string += "_NONLOCAL";
@@ -3565,12 +3720,12 @@ public:
                 last_was_prefixed = true;
             }
 
-            //  Handle the other Cpp2 postfix operators that stay postfix in Cpp1 
+            //  Handle the other Cpp2 postfix operators that stay postfix in Cpp1
             //  (currently '...' for expansion, not when used as a range operator)
             else if (
                 is_postfix_operator(i->op->type())
                 && !i->last_expr    // not being used as a range operator
-                ) 
+                )
             {
                 flush_args();
                 suffix.emplace_back( i->op->to_string(), i->op->position());
@@ -3611,7 +3766,7 @@ public:
                     }
 
                     auto print = print_to_string(
-                        *i->id_expr, 
+                        *i->id_expr,
                         false, // not a local name
                         i->op->type() == lexeme::Dot || i->op->type() == lexeme::DotDot // member access
                     );
@@ -4220,13 +4375,6 @@ public:
             !(n.inside_initializer && current_declarations.back()->initializer->position() != n.open_paren->position())
             ;
 
-        if (n.default_initializer) {
-            if (add_parens) {
-                printer.print_cpp2("{}", n.position());
-            }
-            return;
-        }
-
         if (add_parens) {
             printer.print_cpp2( *n.open_paren, n.position());
         }
@@ -4264,7 +4412,26 @@ public:
 
             assert(x.expr);
             current_args.push_back( {x.pass} );
-            emit(*x.expr);
+            //  In a nested expression-list in an initializer, we can
+            //  take over direct control of emitting it without needing to
+            //  go through the whole grammar, and surround it with braces -
+            //  unless it's a single parenthesized element, which is just a
+            //  grouped scalar (not a sub-aggregate), so emit it bare to
+            //  avoid '{ x }' braces around a scalar initializer
+            if (
+                n.inside_initializer
+                && x.expr->is_expression_list()
+                && x.expr->get_expression_list()->expressions.size() != 1
+                )
+            {
+                printer.print_cpp2( "{ ", n.position() );
+                emit(*x.expr->get_expression_list(), false);
+                printer.print_cpp2( " }", n.position() );
+            }
+            //  Otherwise, just emit the general expression as usual
+            else {
+                emit(*x.expr);
+            }
             current_args.pop_back();
 
             if (is_out) {
@@ -4530,8 +4697,8 @@ public:
         {
             assert(n.declaration);
             auto is_param_to_namespace_scope_type =
-                n.declaration->parent_is_type() 
-                && n.declaration->parent_declaration->parent_is_namespace() 
+                n.declaration->parent_is_type()
+                && n.declaration->parent_declaration->parent_is_namespace()
                 ;
 
             auto emit_in_phase_0 =
@@ -5161,7 +5328,7 @@ public:
             || n.is_swap()
             || n.is_destructor()
             || (
-                n.my_decl 
+                n.my_decl
                 && generating_move_from == n.my_decl
                 )
             )
@@ -5175,7 +5342,7 @@ public:
         if (
             n.is_assignment()
             || (
-                n.my_decl 
+                n.my_decl
                 && generating_assignment_from == n.my_decl
                 )
             )
@@ -5885,6 +6052,8 @@ public:
                     else {
                         printer.print_cpp2("public: ", n.position());
                     }
+                } else if (n.is_export()) {
+                    printer.print_cpp2(to_string(n.access) + " ", n.position());
                 }
 
                 //  Emit template parameters if any
@@ -6136,11 +6305,32 @@ public:
             }
         }
 
+        //  Emit export on forward declaration.
+        if (
+            n.is_export()
+            && n.parent_is_namespace()
+           )
+        {
+            if (
+                printer.get_phase() == printer.phase0_type_decls
+                || (
+                    printer.get_phase() == printer.phase1_type_defs_func_decls
+                    && !n.is_type() // Done in phase 0.
+                    )
+                )
+            {
+                printer.print_cpp2(to_string(n.access) + " ", n.position());
+            }
+        }
         //  In class definitions, emit the explicit access specifier if there
         //  is one, or default to private for data and public for functions
-        if (printer.get_phase() == printer.phase1_type_defs_func_decls)
+        else if (printer.get_phase() == printer.phase1_type_defs_func_decls)
         {
-            if (!n.is_default_access()) {
+            if (
+                !n.is_default_access()
+                && !n.is_export()
+               )
+            {
                 assert (is_in_type);
                 printer.print_cpp2(to_string(n.access) + ": ", n.position());
             }
@@ -7062,8 +7252,8 @@ public:
                         return;
                     }
                 }
-                printer.preempt_position_push(n.position()); 
-                emit( *type, {}, print_to_string(*n.identifier) ); 
+                printer.preempt_position_push(n.position());
+                emit( *type, {}, print_to_string(*n.identifier) );
                 printer.preempt_position_pop();
 
                 if (
