@@ -164,12 +164,16 @@ else
         exec_out_dir="$expected_results_dir/apple-clang-15"
     elif [[ "$compiler_version" == *"Apple clang version 17.0"* ]]; then
         exec_out_dir="$expected_results_dir/apple-clang-17"
+    elif [[ "$compiler_version" == *"Apple clang version 21.0"* ]]; then
+        exec_out_dir="$expected_results_dir/apple-clang-21"
     elif [[ "$compiler_version" == *"clang version 12.0"* ]]; then 
         exec_out_dir="$expected_results_dir/clang-12"
     elif [[ "$compiler_version" == *"clang version 15.0"* ]]; then 
         exec_out_dir="$expected_results_dir/clang-15"
-    elif [[ "$compiler_version" == *"clang version 19.1"* ]]; then 
+    elif [[ "$compiler_version" == *"clang version 19.1"* ]]; then
         exec_out_dir="$expected_results_dir/clang-19"
+    elif [[ "$compiler_version" == *"clang version 23."* ]]; then
+        exec_out_dir="$expected_results_dir/clang-23"
     elif [[ "$compiler_version" == *"g++-10"* ]]; then
         exec_out_dir="$expected_results_dir/gcc-10"
     elif [[ "$compiler_version" == *"g++-12"* ||
