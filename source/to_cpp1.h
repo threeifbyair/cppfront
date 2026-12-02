@@ -1162,6 +1162,11 @@ class cppfront
     struct iter_info {
         iteration_statement_node const* stmt;
         bool used = false;
+        //  Non-empty for a 'for' loop with a next-expression: an unlabeled
+        //  'break' directly in this loop's body must be rewritten to set
+        //  this flag and 'continue' instead - see emit(iteration_statement_node
+        //  const&) and emit(jump_statement_node const&).
+        std::string break_flag_name = {};
     };
     std::vector<iter_info> iteration_statements;
 
@@ -2534,11 +2539,28 @@ public:
                 printer.print_extra("{");
             }
 
-            //  If there's a next-expression, smuggle it in via a nested do/while(false) loop
-            //  (nested "continue" will work, but "break" won't until we do extra work to implement
-            //  that using a flag and implementing "break" as "_for_break = true; continue;")
+            //  If there's a next-expression, smuggle it in via a nested do/while(false) loop.
+            //  A nested "continue" works as-is (it falls through to the next-expression
+            //  and the outer range-for continues). But a nested "break" would only exit
+            //  the do/while(false), not the outer loop - so track whether an unlabeled
+            //  "break" fired using a flag, turn such a "break" into "flag = true; continue;"
+            //  (see emit(jump_statement_node const&)), and really "break" the outer loop
+            //  afterward if the flag was set.
             if (n.next_expression) {
-                printer.print_cpp2(" { do ", n.position());
+                //  Minimize diff noise by using an ordinal for the generated name,
+                //  not line/col info
+                auto next_unique_id = [&]() -> std::string
+                {
+                    if (current_functions.empty()) {
+                        return labelized_position( n.identifier );
+                    }
+                    return std::to_string( ++current_functions.back().ordinal );
+                };
+                iteration_statements.back().break_flag_name = "_for_break_" + next_unique_id();
+                printer.print_cpp2(
+                    " { bool " + iteration_statements.back().break_flag_name + " = false; do ",
+                    n.position()
+                );
             }
 
             assert(n.body);
@@ -2547,7 +2569,10 @@ public:
             if (n.next_expression) {
                 printer.print_cpp2(" while (false); ", n.position());
                 emit(*n.next_expression);
-                printer.print_cpp2("; }", n.position());
+                printer.print_cpp2(
+                    "; if (" + iteration_statements.back().break_flag_name + ") { break; } }",
+                    n.position()
+                );
             }
 
             printer.print_cpp2("", n.position());
@@ -2806,6 +2831,22 @@ public:
             assert((*iter_stmt).stmt->label);
             printer.print_cpp2(
                 "goto " + to_upper_and_underbar(*n.keyword) + "_" + (*iter_stmt).stmt->label->to_string() + ";",
+                n.position()
+            );
+        }
+        //  An unlabeled 'break' directly inside a for-next loop's smuggled
+        //  do/while(false) must not become a literal 'break' - that would only
+        //  exit the do/while(false), not the outer loop (see
+        //  emit(iteration_statement_node const&)). Set the loop's flag and
+        //  'continue' instead; the outer loop really breaks afterward.
+        else if (
+            *n.keyword == "break"
+            && !iteration_statements.empty()
+            && !iteration_statements.back().break_flag_name.empty()
+            )
+        {
+            printer.print_cpp2(
+                iteration_statements.back().break_flag_name + " = true; continue;",
                 n.position()
             );
         }
