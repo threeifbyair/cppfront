@@ -99,7 +99,7 @@ auto main() -> int{
 
     std::array<std::array<cpp2::u8,3>,3> board {{ { 
                                             'O', 'X', 'O' }, { 
-                                            ' ', { 'X' }, 'X' }, { 
+                                            ' ', 'X', 'X' }, { 
                                             'X', 'O', 'O' } }}; 
 
     if (cpp2::cpp2_default.is_active() && !(CPP2_ASSERT_IN_BOUNDS_LITERAL(board, 0) == std::array<cpp2::u8,3>{'O', 'X', 'O'}) ) { cpp2::cpp2_default.report_violation(""); }

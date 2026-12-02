@@ -4373,10 +4373,14 @@ public:
             current_args.push_back( {x.pass} );
             //  In a nested expression-list in an initializer, we can
             //  take over direct control of emitting it without needing to
-            //  go through the whole grammar, and surround it with braces
+            //  go through the whole grammar, and surround it with braces -
+            //  unless it's a single parenthesized element, which is just a
+            //  grouped scalar (not a sub-aggregate), so emit it bare to
+            //  avoid '{ x }' braces around a scalar initializer
             if (
                 n.inside_initializer
                 && x.expr->is_expression_list()
+                && x.expr->get_expression_list()->expressions.size() != 1
                 )
             {
                 printer.print_cpp2( "{ ", n.position() );
