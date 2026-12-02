@@ -314,6 +314,12 @@ for test_file in $tests; do
 
     failure=0
     compiler_issue=0
+    #  Reset from any previous test iteration - a test whose Cpp1 generation
+    #  itself fails (e.g. a "-error" safety-rejection test) never reaches the
+    #  compile step below, so without this reset it would inherit whatever
+    #  compilation result the previous test left behind and get misreported
+    #  under "Tests with failing compilation step".
+    compilation_result=0
     ########
     # The C++1 generation output has to exist and to be tracked by git
     check_file "$expected_output" "Cpp1 generation output file"
