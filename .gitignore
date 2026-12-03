@@ -51,6 +51,11 @@ cppfront/x64/Debug/microsoft/STL/std.ixx.ifc.dt.module.json.command
 crashes/
 hangs/
 
+# AFL++ fuzzing (see 'make fuzz')
+fuzz-corpus/
+fuzz-findings/
+
 # Generated files
 cppfront.exe
+*.dSYM/
 
