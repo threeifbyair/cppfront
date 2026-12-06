@@ -8564,7 +8564,23 @@ private:
         n->is_as_keyword = &curr();
         next();
 
-        if (auto id = type_id()) {
+        //  "true" and "false" lex as plain identifiers in Cpp2, so type_id()
+        //  would otherwise happily (and wrongly) parse them as a type name -
+        //  route them straight to the value alternative instead
+        if (
+            curr() == "true"
+            || curr() == "false"
+            )
+        {
+            if (auto e = postfix_expression()) {
+                n->value = std::move(e);
+            }
+            else {
+                error("expected type-id or value after 'is' in inspect alternative", true, {}, true);
+                return {};
+            }
+        }
+        else if (auto id = type_id()) {
             n->type_id = std::move(id);
         }
         else if (auto e = postfix_expression()) {

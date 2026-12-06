@@ -1,0 +1,12 @@
+classify: (b: bool) -> std::string = {
+    return inspect b -> std::string {
+        is true  = "yes";
+        is false = "no";
+        is _     = "unreachable";
+    };
+}
+
+main: () -> int = {
+    std::cout << classify(true) << "\n";
+    std::cout << classify(false) << "\n";
+}
