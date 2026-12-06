@@ -6539,6 +6539,13 @@ class parser
     int                       pos              = 0;
     std::string               parse_kind       = {};
 
+    //  True while parsing the subject expression of an inspect-expression,
+    //  where a trailing '->' belongs to the inspect's own
+    //  'expression -> type-id' grammar rather than being a stray pointer
+    //  dereference - lets 'inspect this -> Type' parse without tripping
+    //  the "'this' is not a pointer" diagnostic below.
+    bool allow_this_arrow_as_inspect_subject = false;
+
     //  Keep track of the function bodies' locations - used to emit comments
     //  in the right pass (decide whether it's a comment that belongs with
     //  the declaration or is part of the definition)
@@ -7149,6 +7156,7 @@ private:
             tok
             && *tok == "this"
             && curr().type() == lexeme::Arrow
+            && !allow_this_arrow_as_inspect_subject
             )
         {
             auto next_word = std::string{};
@@ -8644,7 +8652,12 @@ private:
             next();
         }
 
-        if (auto e = expression(true, false)) {
+        auto outer_allow_this_arrow = allow_this_arrow_as_inspect_subject;
+        allow_this_arrow_as_inspect_subject = true;
+        auto e = expression(true, false);
+        allow_this_arrow_as_inspect_subject = outer_allow_this_arrow;
+
+        if (e) {
             n->expression = std::move(e);
         }
         else {

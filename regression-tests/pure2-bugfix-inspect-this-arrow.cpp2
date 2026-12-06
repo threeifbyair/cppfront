@@ -1,0 +1,21 @@
+myclass: type = {
+    data: int = 0;
+
+    operator=: (out this, d: int) = {
+        data = d;
+    }
+
+    classify: (this) -> std::string = {
+        return inspect this -> std::string {
+            is _ = "myclass(" + cpp2::to_string(data) + ")";
+        };
+    }
+}
+
+main: () -> int = {
+    x: myclass = 0;
+    std::cout << x.classify() << "\n";
+
+    y: myclass = 42;
+    std::cout << y.classify() << "\n";
+}
