@@ -1,0 +1,34 @@
+//  Regression test: a '@hashable' type must be usable directly as a key
+//  in std::unordered_set/std::unordered_map, not just have its own
+//  '.hash()' member - this requires '@hashable' to also emit a real
+//  'std::hash<T>' specialization (see 'hashable' in reflect.h2).
+//
+//  Also covers that the specialization is correctly namespace-qualified
+//  for a type nested inside a namespace.
+
+ns: namespace = {
+    point: @struct @weakly_ordered @hashable type = {
+        x: i32;
+        y: i32;
+    }
+}
+
+main: () -> int = {
+    s: std::unordered_set<ns::point> = ();
+    _ = s.insert(ns::point(1, 2));
+    _ = s.insert(ns::point(1, 2));   // duplicate - should not increase size
+    _ = s.insert(ns::point(3, 4));
+    std::cout << "set size: (s.size())$\n";
+    std::cout << "set contains (1,2): (s.contains(ns::point(1, 2)))$\n";
+    std::cout << "set contains (9,9): (s.contains(ns::point(9, 9)))$\n";
+
+    m: std::unordered_map<ns::point, std::string> = ();
+    m[ns::point(1, 2)] = "a";
+    m[ns::point(3, 4)] = "b";
+    m[ns::point(1, 2)] = "c";    // overwrite - should not increase size
+    std::cout << "map size: (m.size())$\n";
+    std::cout << "map[(1,2)]: (m[ns::point(1, 2)])$\n";
+    std::cout << "map[(3,4)]: (m[ns::point(3, 4)])$\n";
+
+    return s.size() != 2 || m.size() != 2 || m[ns::point(1, 2)] != "c";
+}

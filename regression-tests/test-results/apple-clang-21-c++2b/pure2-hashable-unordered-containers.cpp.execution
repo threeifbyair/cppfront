@@ -1,0 +1,6 @@
+set size: 2
+set contains (1,2): true
+set contains (9,9): false
+map size: 2
+map[(1,2)]: c
+map[(3,4)]: b

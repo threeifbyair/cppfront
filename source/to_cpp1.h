@@ -6602,6 +6602,10 @@ public:
                 }
 
                 printer.print_cpp2("};\n", compound_stmt->close_brace);
+
+                if (!n.extra_cpp1_after_declaration.empty()) {
+                    printer.print_extra("\n" + n.extra_cpp1_after_declaration);
+                }
             }
         }
 
@@ -6651,6 +6655,14 @@ public:
             }
 
             printer.print_cpp2("}\n", compound_stmt->close_brace);
+
+            if (
+                printer.get_phase() == printer.phase1_type_defs_func_decls
+                && !n.extra_cpp1_after_declaration.empty()
+                )
+            {
+                printer.print_extra("\n" + n.extra_cpp1_after_declaration);
+            }
         }
 
         //  Function

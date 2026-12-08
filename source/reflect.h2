@@ -601,6 +601,28 @@ type_declaration: @copy_constructible type =
     is_final      : (this)       -> bool = n*.is_type_final();
     make_final    : (inout this) -> bool = n*.make_type_final();
 
+    //  Unlike 'add_extra_cpp1_code' (which always lands at the very end of
+    //  the whole generated file), this emits raw Cpp1 code positionally -
+    //  needed for things like a 'std::hash<T>' specialization, which C++
+    //  requires to appear before any other code in the same file that
+    //  would implicitly instantiate the primary template for T.
+    //
+    //  It's attached to the outermost enclosing declaration (walking up
+    //  through any enclosing namespaces/types), not to this type itself,
+    //  and emitted right after THAT declaration's own Cpp1 output closes -
+    //  a specialization of a type in namespace std must be written at
+    //  true global scope (reopening 'namespace std' or using the
+    //  qualified-id form both still require this), so it can't be
+    //  emitted while still lexically nested inside the user's own
+    //  enclosing namespace(s).
+    add_extra_cpp1_code_after_this: (inout this, s: std::string) = {
+        outermost := n;
+        while outermost*.parent_declaration {
+            outermost = outermost*.parent_declaration;
+        }
+        outermost*.extra_cpp1_after_declaration += s;
+    }
+
     query_declared_value_set_functions: (this)
         -> (
             out_this_in_that     : bool,
@@ -1756,6 +1778,27 @@ copy_constructible: (inout t: meta::type_declaration) =
 
 //-----------------------------------------------------------------------
 //
+//  get_qualified_name
+//
+//  The fully namespace/type-qualified name of a type or namespace,
+//  e.g. "Outer::Inner" - needed when generating Cpp1 code (such as a
+//  std::hash specialization) that must be emitted at global scope,
+//  outside of any enclosing namespace or type.
+//
+get_qualified_name: (t: meta::type_or_namespace_declaration) -> std::string = {
+    name: std::string = ();
+    if t.parent_is_nonglobal_namespace() {
+        name = get_qualified_name(t.get_parent().as_nonglobal_namespace()) + "::";
+    }
+    else if t.parent_is_type() {
+        name = get_qualified_name(t.get_parent().as_type()) + "::";
+    }
+    name += t.name();
+    return name;
+}
+
+//-----------------------------------------------------------------------
+//
 //  hashable
 //
 //  A memberwise hashable type
@@ -1768,7 +1811,7 @@ hashable: (inout t: meta::type_declaration) =
     hash: std::string = "    hash: (this) -> size_t = {\n"
                         "        ret: size_t = 0;";
 
-    for  t.get_member_objects() 
+    for  t.get_member_objects()
     do   (o)
     {
         o_hash: std::string;
@@ -1783,6 +1826,31 @@ hashable: (inout t: meta::type_declaration) =
     }
 
     t.add_member(hash + "\n        return ret;\n    }");
+
+    //  Also specialize std::hash<T> so this type works directly with the
+    //  standard unordered containers (std::unordered_set/map), not just
+    //  via its own '.hash()' member - this must be emitted as raw Cpp1
+    //  code at global scope, since a template specialization of a type
+    //  in namespace std can't be written using ordinary Cpp2 declarations
+    //  inside the user's own namespace/type. It's emitted immediately
+    //  after this type's own closing brace (not at the end of the whole
+    //  file) so that other code later in the same file - including code
+    //  that uses this type as an unordered_set/map key - sees the
+    //  specialization before it could otherwise implicitly instantiate
+    //  (and thus lock in) the deleted primary std::hash template. Since
+    //  that position may be lexically nested inside the user's own
+    //  namespace(s), the specialization must reopen 'namespace std'
+    //  explicitly (rather than use the qualified-id form
+    //  'struct std::hash<T>') - some standard library implementations
+    //  (e.g. libc++, which implements 'std' via a hidden ABI-versioned
+    //  inline namespace) reject a qualified-id specialization that's
+    //  nested inside another, unrelated namespace.
+    qname := get_qualified_name(t);
+    t.add_extra_cpp1_code_after_this(
+        "namespace std { template<> struct hash<" + qname + "> {\n"
+        "    auto operator()(" + qname + " const& v) const noexcept -> std::size_t { return v.hash(); }\n"
+        "}; }\n"
+    );
 }
 
 

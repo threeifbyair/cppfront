@@ -3567,6 +3567,17 @@ struct declaration_node
     declaration_node*               parent_declaration = {};
     statement_node*                 my_statement = {};
 
+    //  Raw Cpp1 code a metafunction wants emitted immediately after this
+    //  declaration's own Cpp1 output (e.g. right after a type's closing
+    //  '};') - unlike 'extra_cpp1' on the whole-program compiler_services,
+    //  which is always appended at the very end of the entire file, this
+    //  is positional: it's needed for things like a 'std::hash<T>'
+    //  specialization, which must appear before any other code in the
+    //  same translation unit that would implicitly instantiate the
+    //  primary template for T - something true-end-of-file placement
+    //  can't guarantee once the type is used earlier in the same file.
+    std::string                     extra_cpp1_after_declaration = {};
+
     //  Attributes currently configurable only via metafunction API,
     //  not directly in the base language grammar
     bool member_function_generation = true;

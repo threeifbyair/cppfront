@@ -31,6 +31,11 @@ public: [[nodiscard]] auto hash() const& -> size_t;
 #line 3 "pure2-hashable.cpp2"
 };
 
+namespace std { template<> struct hash<base> {
+    auto operator()(base const& v) const noexcept -> std::size_t { return v.hash(); }
+}; }
+
+#line 5 "pure2-hashable.cpp2"
 class mystruct: public base {
 
     public: cpp2::i32 i; 
@@ -43,6 +48,11 @@ public: [[nodiscard]] auto hash() const& -> size_t;
 #line 10 "pure2-hashable.cpp2"
 };
 
+namespace std { template<> struct hash<mystruct> {
+    auto operator()(mystruct const& v) const noexcept -> std::size_t { return v.hash(); }
+}; }
+
+#line 12 "pure2-hashable.cpp2"
 auto main() -> int;
 
 //=== Cpp2 function definitions =================================================
